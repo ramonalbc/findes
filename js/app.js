@@ -52,6 +52,8 @@ const S = {
   dismissed: new Set(), // 'planId|año' de propuestas descartadas
   dup: false,        // mostrando el bloque "duplicar" en el editor
   synced: new Set(), // planes que YO sincronizo con mi Calendario
+  lastWeekend: null, // último finde abierto, para centrarlo al volver a la lista
+  pastOpen: false,   // sección "Pasados" desplegada
 };
 
 const CAL_KEY = 'findes-calendario-suscrito';
@@ -388,7 +390,7 @@ function weekendCard(w, isNext) {
         ${p.status === 'pendiente' ? '<span class="tag-pend">PENDIENTE</span>' : `<span class="muted sm">${planWhen(p, w)}</span>`}
         ${badge(p.who)}</div>`).join('')
     : '<span class="muted">Libre · toca para añadir un plan</span>';
-  return `<a class="card ${ps.length ? '' : 'free'} ${isNext ? 'next' : ''}" href="#/finde/${w.id}">
+  return `<a class="card ${ps.length ? '' : 'free'} ${isNext ? 'next' : ''}" href="#/finde/${w.id}" data-wk="${w.id}">
     <div class="datecol"><span class="dn">${rangeLabel(w.start, w.end)}</span>
       <span class="dm">${MONTHS_SHORT[w.month]}</span>
       ${w.extended ? `<span class="dtag">${w.days.length} DÍAS</span>` : ''}
@@ -402,9 +404,16 @@ function viewList(year) {
   const ws = weekends(year);
   const nextId = [...weekends(new Date().getFullYear()), ...weekends(new Date().getFullYear() + 1)]
     .find((w) => w.end >= t)?.id;
-  const free = ws.filter((w) => !plansIn(w.start, w.end).length);
-  const pend = ws.filter((w) => plansIn(w.start, w.end).some((p) => p.status === 'pendiente'));
-  const shown = S.listFilter === 'libres' ? free : S.listFilter === 'pendientes' ? pend : ws;
+  // Próximos arriba; los findes ya terminados van a la sección "Pasados"
+  const upcoming = ws.filter((w) => w.end >= t);
+  const past = ws.filter((w) => w.end < t).reverse(); // el más reciente primero
+  const filt = (list) => S.listFilter === 'libres' ? list.filter((w) => !plansIn(w.start, w.end).length)
+    : S.listFilter === 'pendientes' ? list.filter((w) => plansIn(w.start, w.end).some((p) => p.status === 'pendiente'))
+    : list;
+  const free = (upcoming.length ? upcoming : ws).filter((w) => !plansIn(w.start, w.end).length);
+  const shownUp = filt(upcoming);
+  const shownPast = filt(past);
+  if (S.lastWeekend && shownPast.some((w) => w.id === S.lastWeekend)) S.pastOpen = true;
 
   let body = '';
   if (S.searchOpen && S.search.trim()) {
@@ -419,12 +428,25 @@ function viewList(year) {
         <div class="cbody"><div class="prow">${dot(p.category)}<span class="grow">${esc(p.title)}</span>${badge(p.who)}</div></div></a>`;
     }).join('') : '<p class="muted pad">Nada encontrado.</p>';
   } else {
-    let lastMonth = -1;
-    for (const w of shown) {
-      if (w.month !== lastMonth) { body += `<h2 class="month">${MONTHS[w.month][0].toUpperCase() + MONTHS[w.month].slice(1)}</h2>`; lastMonth = w.month; }
-      body += weekendCard(w, w.id === nextId);
+    const block = (list) => {
+      let html = ''; let lastMonth = -1;
+      for (const w of list) {
+        if (w.month !== lastMonth) { html += `<h2 class="month">${MONTHS[w.month][0].toUpperCase() + MONTHS[w.month].slice(1)}</h2>`; lastMonth = w.month; }
+        html += weekendCard(w, w.id === nextId);
+      }
+      return html;
+    };
+    if (shownUp.length) body += block(shownUp);
+    else if (upcoming.length) body += '<p class="muted">No hay próximos findes con este filtro.</p>';
+    if (shownPast.length) {
+      const pastHtml = block(shownPast);
+      body += upcoming.length
+        ? `<details class="past" id="past" ${S.pastOpen ? 'open' : ''}>
+            <summary><span>Pasados</span><span class="muted sm">${shownPast.length} ${shownPast.length === 1 ? 'finde' : 'findes'}</span></summary>
+            <div class="stack">${pastHtml}</div></details>`
+        : pastHtml; // año ya terminado: todo es pasado, sin sección aparte
     }
-    if (!shown.length) body = '<p class="muted pad">No hay findes con este filtro.</p>';
+    if (!shownUp.length && !shownPast.length) body = '<p class="muted pad">No hay findes con este filtro.</p>';
   }
 
   return `
@@ -1210,8 +1232,17 @@ window.addEventListener('hashchange', () => {
   const r = route();
   if (r.name !== 'plan' && r.name !== 'nuevo') { S.draft = null; S.draftKey = null; }
   render();
-  window.scrollTo(0, 0);
+  // Al volver a la lista, el último finde visto queda en el centro de la pantalla
+  const card = r.name === 'findes' && S.lastWeekend && document.querySelector(`[data-wk="${S.lastWeekend}"]`);
+  if (card) card.scrollIntoView({ block: 'center' });
+  else window.scrollTo(0, 0);
+  if (r.name === 'finde') S.lastWeekend = r.a;
+  else if (r.name === 'findes') S.lastWeekend = null;
 });
+
+document.addEventListener('toggle', (ev) => {
+  if (ev.target.id === 'past') S.pastOpen = ev.target.open;
+}, true);
 
 // ------------------------------------------------------------------ arranque
 
